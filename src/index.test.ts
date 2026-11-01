@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -56,6 +56,17 @@ describe('index (stdin pipeline)', () => {
   it('outputs blank line for JSON missing required fields', () => {
     const output = run('{"foo":"bar"}');
     expect(output.trim()).toBe('');
+  });
+
+  it('names the required fields on stderr when a payload lacks them', () => {
+    const res = spawnSync(process.execPath, [INDEX], {
+      encoding: 'utf8',
+      input: '{"model":{"id":"x","display_name":"X"}}',
+      env: { ...process.env, CLAUDE_STATUSBLOCKS_NO_UPDATE: '1', CLAUDE_STATUSBLOCKS_NO_REMOTE: '1' },
+    });
+    expect(res.stdout.trim()).toBe('');
+    expect(res.stderr).toContain('workspace.current_dir');
+    expect(res.stderr).toContain('context_window.context_window_size');
   });
 
   it('includes rate_limits usage card when provided', () => {

@@ -44,7 +44,7 @@ After v0.4.1, updates happen automatically — the statusline checks for new ver
 | **model** | Model name, tilde-shortened directory, effort level (as reported by Claude Code, so ultracode shows as `xhigh`), session duration, version |
 | **promo** | 2x off-peak / peak status with countdown to next transition |
 | **git** | Branch, staged/modified counts, lines added/removed |
-| **usage** | Rate limit utilization with reset countdowns, one line per window. When a model-scoped bucket (e.g. Fable) shares the weekly window with the all-models 7d, the one closer to its cap leads the line and the other trails as a small annotation — both stay visible |
+| **usage** | Rate limit utilization with reset countdowns, one line per window. When a model-scoped bucket (e.g. Fable) shares the weekly window with the all-models 7d, the one closer to its cap leads the line and the other trails as a small annotation — both stay visible. On plans without a 5h limit, a pace line takes that row: where the weekly bucket that runs out first lands at reset if usage keeps its current rate, e.g. `pace 61% · ↗ by reset · 7d` (shown as `–` for the first 12 hours of the week) |
 | **vim** | Vim mode indicator (NORMAL/INSERT) |
 | **agent** | Active agent name and type when running with `--agent` |
 | **worktree** | Worktree branch and original branch when in a `--worktree` session |

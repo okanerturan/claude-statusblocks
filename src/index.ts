@@ -98,6 +98,9 @@ process.stdin.on('end', () => {
   try {
     const parsed = JSON.parse(input);
     if (!isValidStatusData(parsed)) {
+      // Say why on stderr: a hand-piped test payload missing one of these
+      // otherwise renders as a bare newline with no hint.
+      process.stderr.write('[claude-statusblocks] not a status line payload: needs model.display_name, workspace.current_dir and context_window.context_window_size\n');
       process.stdout.write('\n');
       return;
     }

@@ -151,7 +151,7 @@ describe('usageSegment', () => {
     const resetsAt = Math.floor((Date.now() + 6 * 86400000 + 23 * 3600000 + 59 * 60000 + 30000) / 1000);
     const data = makeData({ rate_limits: { seven_day: { used_percentage: 50, resets_at: resetsAt } } });
     const block = usageSegment.render(data, 80);
-    expect(stripAnsi(block.lines[0]!)).toContain('6d23h59m');
+    expect(block.lines.map(stripAnsi).find(l => l.includes('↻'))).toContain('6d23h59m');
   });
 
   it('is enabled with rate_limits', () => {
@@ -243,25 +243,6 @@ describe('usageSegment', () => {
       expect(lines[1]).toMatch(/100%.*7d.*Fable 3%/);
     });
 
-    it('keeps the 5h row when the server sends no session bucket', () => {
-      // Real-world shape right after a weekly reset: five_hour is null and
-      // `limits` carries only the weekly buckets. The card must not shrink
-      // to one line.
-      const reset = new Date(Date.now() + 86400000).toISOString();
-      setRemoteCache(normalizeLimits([
-        { kind: 'weekly_all', percent: 0, resets_at: reset },
-        { kind: 'weekly_scoped', percent: 0, resets_at: reset, scope: { model: { display_name: 'Fable' } } },
-      ]));
-      const idle = usageSegment.render(makeData({ model: { id: 'claude-opus-5-5', display_name: 'Opus 5.5' } }), 80).lines.map(stripAnsi);
-      expect(idle).toHaveLength(2);
-      expect(idle[0]).toMatch(/0%.*↻ –.*5h/);
-      expect(idle[1]).toContain('7d');
-
-      const withStdin = usageSegment.render(makeData({ model: { id: 'claude-opus-5-5', display_name: 'Opus 5.5' }, rate_limits: STDIN_RL }), 80).lines.map(stripAnsi);
-      expect(withStdin[0]).toMatch(/10%.*5h/);
-      expect(withStdin[1]).not.toContain('50%');
-    });
-
     it('zeroes a cached window whose reset has already passed', () => {
       // An idle hour can leave a cached 5h entry from before its reset;
       // the window has rolled over, so it must not show the old percent.
@@ -338,6 +319,114 @@ describe('usageSegment', () => {
       const plain = usageSegment.render(withStdin, 80).lines.map(stripAnsi).join('\n');
       expect(plain).not.toContain('cowork');
       expect(plain).toContain('5h');
+    });
+  });
+
+  describe('weekly pace row (no 5h bucket)', () => {
+    const DAY = 86400;
+    /** ISO reset time `sec` seconds from now, the server's raw shape. */
+    const resetIn = (sec: number) => new Date(Date.now() + sec * 1000).toISOString();
+    const opus = { model: { id: 'claude-opus-5-5', display_name: 'Opus 5.5' } };
+    const fable = { model: { id: 'claude-fable-5-1', display_name: 'Fable 5.1' } };
+
+    afterEach(() => { setRemoteCache([]); });
+
+    it('Pro: keeps the 5h row and draws no pace row when the session bucket exists', () => {
+      setRemoteCache(normalizeLimits([
+        { kind: 'session', percent: 40, resets_at: resetIn(3600) },
+        { kind: 'weekly_all', percent: 30, resets_at: resetIn(3.5 * DAY) },
+      ]));
+      const lines = usageSegment.render(makeData(opus), 80).lines.map(stripAnsi);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/40%.*5h/);
+      expect(lines.join('\n')).not.toContain('pace');
+    });
+
+    it('Max at cold start: pace row with – until 12h of the window have passed', () => {
+      // Live shape after a weekly reset on Max 20x: five_hour null, only
+      // the weekly buckets. 9% after 5h would extrapolate to ~300%.
+      const reset = resetIn(7 * DAY - 5 * 3600);
+      setRemoteCache(normalizeLimits([
+        { kind: 'weekly_all', percent: 9, resets_at: reset },
+        { kind: 'weekly_scoped', percent: 0, resets_at: reset, scope: { model: { display_name: 'Fable' } } },
+      ]));
+      const data = makeData(fable);
+      expect(usageSegment.enabled(data)).toBe(true);
+      const block = usageSegment.render(data, 80);
+      const lines = block.lines.map(stripAnsi);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/^pace +– +· ↗ by reset · 7d/);
+      expect(lines[1]).toMatch(/9%.*↻ 6d18h.*7d.*Fable 0%/);
+      expect(lines.join('\n')).not.toContain('5h');
+      expect(block.width).toBe(Math.max(...block.lines.map(visibleLength)));
+    });
+
+    it('Max mid-week: projects used percent over the elapsed fraction of the week', () => {
+      setRemoteCache(normalizeLimits([
+        { kind: 'weekly_all', percent: 30, resets_at: resetIn(3.5 * DAY) },
+      ]));
+      const block = usageSegment.render(makeData(opus), 80);
+      const lines = block.lines.map(stripAnsi);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/^pace +60% +· ↗ by reset · 7d/);
+      expect(block.lines[0]).toContain(`${c.green}${c.bold}60%`);
+      expect(lines[1]).toMatch(/30%.*7d/);
+      // The percent and dot columns line up with the limit line below.
+      expect(lines[0]!.indexOf('·')).toBe(lines[1]!.indexOf('·'));
+    });
+
+    it('colours a projection past 100% red', () => {
+      setRemoteCache(normalizeLimits([
+        { kind: 'weekly_all', percent: 70, resets_at: resetIn(3.5 * DAY) },
+      ]));
+      const block = usageSegment.render(makeData(opus), 80);
+      expect(stripAnsi(block.lines[0]!)).toMatch(/^pace +140% +· ↗ by reset · 7d/);
+      expect(block.lines[0]).toContain(`${c.red}${c.bold}140%`);
+    });
+
+    it('projects the bucket that locks first, ties going to the model scope', () => {
+      const reset = resetIn(3.5 * DAY);
+      setRemoteCache(normalizeLimits([
+        { kind: 'weekly_all', percent: 20, resets_at: reset },
+        { kind: 'weekly_scoped', percent: 41, resets_at: reset, scope: { model: { display_name: 'Fable' } } },
+      ]));
+      const lines = usageSegment.render(makeData(fable), 80).lines.map(stripAnsi);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/^pace +82% +· ↗ by reset · Fable/);
+      expect(lines[1]).toMatch(/41%.*Fable.*7d 20%/);
+    });
+
+    it('never projects a model-scoped bucket whose kind is not weekly', () => {
+      setRemoteCache(normalizeLimits([
+        { kind: 'weekly_all', percent: 10, resets_at: resetIn(3.5 * DAY) },
+        { kind: 'session_scoped', percent: 90, resets_at: resetIn(3600), scope: { model: { display_name: 'Fable' } } },
+      ]));
+      const lines = usageSegment.render(makeData(fable), 80).lines.map(stripAnsi);
+      expect(lines[0]).toMatch(/^pace +20% +· ↗ by reset · 7d/);
+    });
+
+    it('stdin only: projects seven_day when there is no five_hour', () => {
+      // No remote cache (afterEach of the previous test emptied it).
+      const now = Math.floor(Date.now() / 1000);
+      const data = makeData({ ...opus, rate_limits: { seven_day: { used_percentage: 25, resets_at: now + 3.5 * DAY } } });
+      expect(usageSegment.enabled(data)).toBe(true);
+      const lines = usageSegment.render(data, 80).lines.map(stripAnsi);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/^pace +50% +· ↗ by reset · 7d/);
+      expect(lines[1]).toMatch(/25%.*7d/);
+    });
+
+    it('takes a 5h row from stdin when only stdin reports one', () => {
+      setRemoteCache(normalizeLimits([
+        { kind: 'weekly_all', percent: 30, resets_at: resetIn(3.5 * DAY) },
+      ]));
+      const now = Math.floor(Date.now() / 1000);
+      const data = makeData({ ...opus, rate_limits: { five_hour: { used_percentage: 12, resets_at: now + 3600 } } });
+      const lines = usageSegment.render(data, 80).lines.map(stripAnsi);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/12%.*5h/);
+      expect(lines[1]).toMatch(/30%.*7d/);
+      expect(lines.join('\n')).not.toContain('pace');
     });
   });
 });

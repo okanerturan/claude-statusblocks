@@ -243,6 +243,25 @@ describe('usageSegment', () => {
       expect(lines[1]).toMatch(/100%.*7d.*Fable 3%/);
     });
 
+    it('keeps the 5h row when the server sends no session bucket', () => {
+      // Real-world shape right after a weekly reset: five_hour is null and
+      // `limits` carries only the weekly buckets. The card must not shrink
+      // to one line.
+      const reset = new Date(Date.now() + 86400000).toISOString();
+      setRemoteCache(normalizeLimits([
+        { kind: 'weekly_all', percent: 0, resets_at: reset },
+        { kind: 'weekly_scoped', percent: 0, resets_at: reset, scope: { model: { display_name: 'Fable' } } },
+      ]));
+      const idle = usageSegment.render(makeData({ model: { id: 'claude-opus-5-5', display_name: 'Opus 5.5' } }), 80).lines.map(stripAnsi);
+      expect(idle).toHaveLength(2);
+      expect(idle[0]).toMatch(/0%.*↻ –.*5h/);
+      expect(idle[1]).toContain('7d');
+
+      const withStdin = usageSegment.render(makeData({ model: { id: 'claude-opus-5-5', display_name: 'Opus 5.5' }, rate_limits: STDIN_RL }), 80).lines.map(stripAnsi);
+      expect(withStdin[0]).toMatch(/10%.*5h/);
+      expect(withStdin[1]).not.toContain('50%');
+    });
+
     it('zeroes a cached window whose reset has already passed', () => {
       // An idle hour can leave a cached 5h entry from before its reset;
       // the window has rolled over, so it must not show the old percent.
@@ -264,8 +283,8 @@ describe('usageSegment', () => {
       ]));
       const data = makeData({ model: { id: 'claude-fable-5', display_name: 'Fable 5' } });
       const lines = usageSegment.render(data, 80).lines.map(stripAnsi);
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toMatch(/42%.*Fable.*7d 42%/);
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatch(/42%.*Fable.*7d 42%/);
     });
 
     it('enables the segment from remote data alone', () => {

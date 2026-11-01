@@ -64,6 +64,19 @@ function stdinLimits(data: StatusLineData): RemoteLimit[] {
  * (A session briefly running past 100% of the all-models bucket is Claude
  * Code's usage-limit grace zone, not evidence the buckets are independent.)
  */
+/**
+ * The server omits the 5h bucket entirely (five_hour: null, no `session`
+ * limit) while no 5-hour window is open, e.g. right after a weekly reset.
+ * Keep the card's 5h row anyway: take stdin's figure if it has one,
+ * otherwise an idle 0% with no reset, so the card doesn't change shape.
+ */
+function withSessionRow(limits: RemoteLimit[], data: StatusLineData): RemoteLimit[] {
+  const session = KIND_LABELS['session']!;
+  if (limits.some(l => !l.scope && l.label === session)) return limits;
+  const fromStdin = stdinLimits(data).find(l => l.label === session);
+  return [fromStdin ?? { label: session, percent: 0, resetsAt: 0 }, ...limits];
+}
+
 function limitsToRender(data: StatusLineData): RemoteLimit[] {
   const remote = readRemoteLimits();
   if (remote) {
@@ -73,7 +86,7 @@ function limitsToRender(data: StatusLineData): RemoteLimit[] {
       // A cached window whose reset has passed has rolled over: nothing is
       // used in the new one yet. (Keep resetsAt so same-window pairing holds.)
       .map(l => (l.resetsAt > 0 && l.resetsAt <= now ? { ...l, percent: 0 } : l));
-    if (visible.length > 0) return visible;
+    if (visible.length > 0) return withSessionRow(visible, data);
   }
   return stdinLimits(data);
 }
@@ -125,7 +138,7 @@ export const usageSegment: Segment = {
     const lines = rows.map(({ primary: l, secondary: s }) => {
       const pct = padRight(color(`${l.percent}%`, pctColor(l.percent), c.bold), 4);
       // Width 10 fits '↻ ' plus the longest weekly countdown ('6d23h59m').
-      const rst = padRight(color('↻', c.dim) + ' ' + formatResetTime(l.resetsAt), 10);
+      const rst = padRight(color('↻', c.dim) + ' ' + (formatResetTime(l.resetsAt) || color('–', c.dim)), 10);
       const label = padRight(color(l.label, ...labelColors(l)), labelW);
       const line = `${renderBar(l.percent, barW)} ${pct}${dot}${rst}${dot}${label}`;
       if (!s) return line;

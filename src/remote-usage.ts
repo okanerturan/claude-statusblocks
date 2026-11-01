@@ -26,9 +26,6 @@ export interface RemoteLimit {
   match?: string;
   /** Model-scope id from the server, when it populates one */
   id?: string;
-  /** Model scopes only: the server kind names a weekly window (weekly_scoped).
-   *  Generic buckets need no flag: their kind-guarded label says it (7d). */
-  weekly?: true;
 }
 
 export const REMOTE_USAGE_CACHE = 'remote-usage';
@@ -106,9 +103,6 @@ export function normalizeLimits(raw: unknown): RemoteLimit[] {
       if (!label) continue;
       const limit: RemoteLimit = { label, percent, resetsAt, scope: 'model', match: (modelName || modelId).toLowerCase() };
       if (modelId) limit.id = modelId;
-      // Derived from the kind only, never from a server field, so the pace
-      // row can't extrapolate a shorter window as if it were a week.
-      if (kind.startsWith('weekly')) limit.weekly = true;
       out.push(limit);
     } else if (surface) {
       const label = sanitizeLabel(surface);
@@ -142,7 +136,6 @@ function validateLimits(v: unknown): RemoteLimit[] | undefined {
     if (e.scope === 'model' || e.scope === 'surface') limit.scope = e.scope;
     if (typeof e.match === 'string') limit.match = e.match;
     if (typeof e.id === 'string') limit.id = e.id;
-    if (e.weekly === true && limit.scope === 'model') limit.weekly = true;
     out.push(limit);
   }
   return out;

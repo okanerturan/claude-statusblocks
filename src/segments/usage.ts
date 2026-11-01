@@ -42,11 +42,6 @@ function isSession(l: RemoteLimit): boolean {
   return !l.scope && l.label === KIND_LABELS['session'];
 }
 
-/** Generic buckets are kind-guarded, so the 7d label is the weekly_all/seven_day bucket; scoped ones carry the flag. */
-function isWeekly(l: RemoteLimit): boolean {
-  return l.scope ? l.scope === 'model' && l.weekly === true : l.label === KIND_LABELS['weekly_all'];
-}
-
 function stdinLimits(data: StatusLineData): RemoteLimit[] {
   const rl = data.rate_limits;
   const out: RemoteLimit[] = [];
@@ -58,8 +53,8 @@ function stdinLimits(data: StatusLineData): RemoteLimit[] {
 /**
  * Plans without a 5-hour limit (Max 20x) get no 5h bucket from the server
  * (five_hour: null, no `session` limit), so a 5h row is drawn only when
- * the server or stdin actually reports one. Otherwise the weekly pace row
- * (see paceRow) takes its slot and the card keeps its two-line shape.
+ * the server or stdin actually reports one. Otherwise the card shows only
+ * the weekly line.
  */
 function withStdinSession(limits: RemoteLimit[], data: StatusLineData): RemoteLimit[] {
   if (limits.some(isSession)) return limits;
@@ -101,9 +96,6 @@ function limitsToRender(data: StatusLineData): RemoteLimit[] {
 
 /** A rendered line: the binding limit plus, optionally, a same-window companion. */
 interface LimitRow { primary: RemoteLimit; secondary?: RemoteLimit }
-/** The weekly pace line: the bucket it projects, and its projected percent (null = too early to tell). */
-interface PaceRow { pace: RemoteLimit; projected: number | null }
-type Row = LimitRow | PaceRow;
 
 /** Same refill instant (within tolerance) means the same rate-limit window. */
 function sameWindow(a: RemoteLimit, b: RemoteLimit): boolean {
@@ -128,54 +120,9 @@ function pairSameWindow(limits: RemoteLimit[]): LimitRow[] {
   return rows;
 }
 
-const WEEK_SEC = 7 * 86400;
-/** Below this the projection is noise: 1% used after 2h already extrapolates to 84%. */
-const PACE_MIN_ELAPSED_SEC = 12 * 3600;
-
-/**
- * Projected percent at reset if usage keeps its pace so far: used percent
- * divided by the fraction of the week elapsed. The window started at
- * resetsAt - 7d. Null while under 12h of the window have passed, or when
- * the reset is unknown or already behind us (a lapsed window just began).
- */
-function projectAtReset(l: RemoteLimit, nowSec: number): number | null {
-  if (l.resetsAt <= nowSec) return null;
-  const elapsed = WEEK_SEC - (l.resetsAt - nowSec);
-  if (elapsed < PACE_MIN_ELAPSED_SEC) return null;
-  return Math.min(999, Math.round(l.percent * WEEK_SEC / elapsed));
-}
-
-/**
- * Pace of the weekly bucket that will lock first. Ranked by projection,
- * with the current percent standing in while a window is too young to
- * project (it is a floor on that bucket's eventual figure); ties go to the
- * model-scoped bucket, as in pairing. For buckets sharing a window this
- * is simply the weekly line's primary.
- */
-function paceRow(limits: RemoteLimit[]): PaceRow | undefined {
-  const nowSec = Date.now() / 1000;
-  let best: PaceRow | undefined;
-  let bestKey = -1;
-  for (const l of limits.filter(isWeekly)) {
-    const projected = projectAtReset(l, nowSec);
-    const key = projected ?? l.percent;
-    if (!best || key > bestKey || (key === bestKey && l.scope === 'model' && best.pace.scope !== 'model')) {
-      best = { pace: l, projected };
-      bestKey = key;
-    }
-  }
-  return best;
-}
-
 /** Every line the card draws, in order. enabled() and render() both use this. */
-function rowsToRender(data: StatusLineData): Row[] {
-  const limits = limitsToRender(data);
-  const rows: Row[] = pairSameWindow(limits);
-  if (!limits.some(isSession)) {
-    const pace = paceRow(limits);
-    if (pace) rows.unshift(pace);
-  }
-  return rows;
+function rowsToRender(data: StatusLineData): LimitRow[] {
+  return pairSameWindow(limitsToRender(data));
 }
 
 export const usageSegment: Segment = {
@@ -190,20 +137,12 @@ export const usageSegment: Segment = {
 
     const barW = 8;
     const dot = color(' · ', c.dim);
-    const labelOf = (r: Row) => 'pace' in r ? r.pace : r.primary;
-    const labelW = Math.max(...rows.map(r => labelOf(r).label.length));
+    const labelW = Math.max(...rows.map(r => r.primary.label.length));
     // Scoped limits belong to the session's model — that's the budget
     // being drawn down, so pop the label like the model name.
     const labelColors = (l: RemoteLimit) => l.scope === 'model' ? [c.orange, c.bold] : [c.dim];
 
     const lines = rows.map(r => {
-      if ('pace' in r) {
-        // Same columns as a limit line: 'pace' in the bar slot, the
-        // projection in the percent slot, '↗ by reset' where '↻ <countdown>' sits.
-        const proj = r.projected === null ? color('–', c.dim) : color(`${r.projected}%`, pctColor(r.projected), c.bold);
-        const by = color('↗', c.dim) + ' ' + color('by reset', c.dim);
-        return `${padRight(color('pace', c.dim), barW)} ${padRight(proj, 4)}${dot}${padRight(by, 10)}${dot}${padRight(color(r.pace.label, ...labelColors(r.pace)), labelW)}`;
-      }
       const { primary: l, secondary: s } = r;
       const pct = padRight(color(`${l.percent}%`, pctColor(l.percent), c.bold), 4);
       // Width 10 fits '↻ ' plus the longest weekly countdown ('6d23h59m').

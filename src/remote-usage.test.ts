@@ -94,16 +94,6 @@ describe('normalizeLimits', () => {
     expect(limits[1]!.label).toBe('A Very Long ');
   });
 
-  it('flags model scopes as weekly from the kind alone, never from a server field', () => {
-    const limits = normalizeLimits([
-      { kind: 'weekly_scoped', percent: 1, scope: { model: { display_name: 'Fable' } } },
-      { kind: 'session_scoped', percent: 2, weekly: true, scope: { model: { display_name: 'Fable' } } },
-      { kind: 'weekly_all', percent: 3, weekly: true },
-      { kind: 'weekly_scoped', percent: 4, scope: { model: null, surface: 'cowork' } },
-    ]);
-    expect(limits.map(l => l.weekly)).toEqual([true, undefined, undefined, undefined]);
-  });
-
   it('returns empty array for non-array input', () => {
     expect(normalizeLimits(undefined)).toEqual([]);
     expect(normalizeLimits({ limits: [] })).toEqual([]);
@@ -125,8 +115,6 @@ describe('readRemoteLimits', () => {
     expect(limits![2]!.scope).toBe('model');
     expect(limits![2]!.match).toBe('fable');
     expect(limits![2]!.resetsAt).toBeGreaterThan(0);
-    expect(limits![2]!.weekly).toBe(true);
-    expect(limits![1]!.weekly).toBeUndefined();
   });
 
   it('returns undefined for garbage or empty cached values', () => {

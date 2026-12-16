@@ -62,11 +62,159 @@ describe('contextSegment', () => {
     expect(block.width).toBe(maxLineWidth);
   });
 
-  it('does not crash on out-of-range used_percentage', () => {
-    const over = makeData({ context_window: { ...makeData().context_window, used_percentage: 120 } });
-    expect(() => contextSegment.render(over, 80)).not.toThrow();
+  it('clamps out-of-range used_percentage and never renders used > total', () => {
+    const over = makeData({
+      context_window: {
+        ...makeData().context_window,
+        used_percentage: 120,
+        total_input_tokens: 0,
+      },
+    });
+    const overPlain = stripAnsi(contextSegment.render(over, 80).lines[1]!);
+    expect(overPlain).toBe('100% · 1.0M/1.0M');
+
     const under = makeData({ context_window: { ...makeData().context_window, used_percentage: -5 } });
-    expect(() => contextSegment.render(under, 80)).not.toThrow();
+    const underPlain = stripAnsi(contextSegment.render(under, 80).lines[1]!);
+    expect(underPlain).toBe('0% · 0/1.0M');
+  });
+
+  it('aligns used and denominator with the auto-compact window on Claude Code >=2.1.336', () => {
+    // opus[1m] with a 500K auto-compact window at 250K active tokens (50%)
+    const mid = makeData({
+      context_window: {
+        context_window_size: 1000000,
+        used_percentage: 50,
+        remaining_percentage: 50,
+        total_input_tokens: 250000,
+        total_output_tokens: 4200,
+        current_usage: {
+          input_tokens: 3000,
+          output_tokens: 4200,
+          cache_creation_input_tokens: 2000,
+          cache_read_input_tokens: 245000,
+        },
+      },
+    });
+    expect(stripAnsi(contextSegment.render(mid, 80).lines[1]!)).toBe('50% · 250K/500K');
+
+    // 200K model with a 167K auto-compact window near compaction
+    const nearCompact = makeData({
+      context_window: {
+        context_window_size: 200000,
+        used_percentage: 99,
+        remaining_percentage: 1,
+        total_input_tokens: 165330,
+        total_output_tokens: 1800,
+        current_usage: {
+          input_tokens: 2330,
+          output_tokens: 1800,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 163000,
+        },
+      },
+    });
+    expect(stripAnsi(contextSegment.render(nearCompact, 80).lines[1]!)).toBe('99% · 165K/167K');
+
+    // Slightly over the auto-compact ceiling before compaction runs
+    const overCeiling = makeData({
+      context_window: {
+        context_window_size: 1000000,
+        used_percentage: 102,
+        remaining_percentage: 0,
+        total_input_tokens: 510000,
+        total_output_tokens: 3000,
+        current_usage: {
+          input_tokens: 4000,
+          output_tokens: 3000,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 506000,
+        },
+      },
+    });
+    expect(stripAnsi(contextSegment.render(overCeiling, 80).lines[1]!)).toBe('100% · 500K/500K');
+  });
+
+  it('prefers current_usage when total_input_tokens is cumulative across turns', () => {
+    const cumulative = makeData({
+      context_window: {
+        context_window_size: 1000000,
+        used_percentage: 50,
+        remaining_percentage: 50,
+        total_input_tokens: 2400000,
+        total_output_tokens: 180000,
+        current_usage: {
+          input_tokens: 5000,
+          output_tokens: 900,
+          cache_creation_input_tokens: 5000,
+          cache_read_input_tokens: 240000,
+        },
+      },
+    });
+    expect(stripAnsi(contextSegment.render(cumulative, 80).lines[1]!)).toBe('50% · 250K/500K');
+  });
+
+  it('keeps context_window_size when auto-compact is off and formats 999.5K+ as 1.0M', () => {
+    // Claude Code docs example: 15,500 / 200,000 = 7.75% rounded to integer 8%
+    const fullWindow = makeData({
+      context_window: {
+        context_window_size: 200000,
+        used_percentage: 8,
+        remaining_percentage: 92,
+        total_input_tokens: 15500,
+        total_output_tokens: 1200,
+        current_usage: {
+          input_tokens: 8500,
+          output_tokens: 1200,
+          cache_creation_input_tokens: 5000,
+          cache_read_input_tokens: 2000,
+        },
+      },
+    });
+    expect(stripAnsi(contextSegment.render(fullWindow, 80).lines[1]!)).toBe('8% · 16K/200K');
+
+    // 999,600 rounds cleanly to 1.0M instead of 1000K
+    const boundary = makeData({
+      context_window: {
+        context_window_size: 1000000,
+        used_percentage: 100,
+        remaining_percentage: 0,
+        total_input_tokens: 999600,
+        total_output_tokens: 0,
+        current_usage: null,
+      },
+    });
+    expect(stripAnsi(contextSegment.render(boundary, 80).lines[1]!)).toBe('100% · 1.0M/1.0M');
+  });
+
+  it('handles null and zero used_percentage before or right after the first turn', () => {
+    const fresh = makeData({
+      context_window: {
+        context_window_size: 1000000,
+        used_percentage: null,
+        remaining_percentage: null,
+        total_input_tokens: 0,
+        total_output_tokens: 0,
+        current_usage: null,
+      },
+    });
+    expect(stripAnsi(contextSegment.render(fresh, 80).lines[1]!)).toBe('0% · 0/1.0M');
+
+    const tiny = makeData({
+      context_window: {
+        context_window_size: 1000000,
+        used_percentage: 0,
+        remaining_percentage: 100,
+        total_input_tokens: 2000,
+        total_output_tokens: 400,
+        current_usage: {
+          input_tokens: 2000,
+          output_tokens: 400,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+        },
+      },
+    });
+    expect(stripAnsi(contextSegment.render(tiny, 80).lines[1]!)).toBe('0% · 2K/1.0M');
   });
 });
 

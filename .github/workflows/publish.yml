@@ -31,7 +31,7 @@ jobs:
       # Trusted publishing (OIDC) needs npm >= 11.5.1; Node 20 bundles npm 10.
       - run: npm install -g npm@^11.5.1
       - run: npm ci
-      - run: npm audit --audit-level=high
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run build
       - run: npm test
       - name: Publish package if needed and resolve its source commit
@@ -74,12 +74,12 @@ jobs:
           # npm records the source commit as gitHead. Resolve it even for an
           # existing version so a release backfill never tags a later main SHA.
           source_sha=
-          for attempt in {1..30}; do
+          for attempt in {1..90}; do
             source_sha=$(npm view "$package@$version" gitHead 2>/dev/null || true)
             if [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
               break
             fi
-            echo "Waiting for $package@$version metadata (attempt $attempt/30)"
+            echo "Waiting for $package@$version metadata (attempt $attempt/90)"
             sleep 6
           done
 

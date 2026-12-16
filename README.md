@@ -40,7 +40,7 @@ After v0.4.1, updates happen automatically — the statusline checks for new ver
 
 | Card | Shows |
 |------|-------|
-| **context** | Context window fill bar, percentage, used/total token count |
+| **context** | Context window fill bar, percentage, used/total token count (aligns denominator with the active auto-compact window on Claude Code ≥ 2.1.336) |
 | **model** | Model name, tilde-shortened directory, effort level (as reported by Claude Code, so ultracode shows as `xhigh`), session duration, version |
 | **promo** | 2x off-peak / peak status with countdown to next transition |
 | **git** | Branch, staged/modified counts, lines added/removed |
